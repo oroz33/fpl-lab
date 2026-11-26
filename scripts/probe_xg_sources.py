@@ -10,7 +10,7 @@ from pathlib import Path
 import requests
 from playwright.sync_api import sync_playwright
 
-LOG = Path(r"C:\Work\CURSOR\FPL\debug-bf151f.log")
+LOG = Path(r"C:\Work\CURSOR\FPL_Lab\debug-bf151f.log")
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"

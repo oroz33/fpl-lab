@@ -8,7 +8,7 @@
 
 **דאבל־קליק** על:
 
-`C:\Work\CURSOR\FPL\Download GameWeek.bat`
+`C:\Work\CURSOR\FPL_Lab\Download GameWeek.bat`
 
 נפתח חלון בשם **הורדת פידים**.
 
@@ -28,7 +28,7 @@
 ## לאן זה נשמר
 
 ```
-C:\Work\CURSOR\FPL\data\GameWeek7\
+C:\Work\CURSOR\FPL_Lab\data\GameWeek7\
   EXPECTED GOALS\     20 קבצים  seasonexpectedgoals - {קבוצה}.json
   SEASONSTATS\        20 קבצים  seasonstats - {קבוצה}.json
 ```
@@ -46,7 +46,7 @@ C:\Work\CURSOR\FPL\data\GameWeek7\
 צריך Python עם החבילה `requests`. בדיקה חד־פעמית:
 
 ```powershell
-cd C:\Work\CURSOR\FPL
+cd C:\Work\CURSOR\FPL_Lab
 python -c "import requests"
 ```
 

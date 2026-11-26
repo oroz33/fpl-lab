@@ -1,6 +1,6 @@
 """Small window: pick a GameWeek and download all 40 Opta feeds.
 
-Launch by double-clicking Download GameWeek.bat in the FPL folder.
+Launch by double-clicking Download GameWeek.bat in the FPL_Lab folder.
 """
 
 from __future__ import annotations
