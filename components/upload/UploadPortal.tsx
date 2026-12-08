@@ -18,8 +18,21 @@ import {
   parseBatchFile,
   type ParsedBatchFile,
 } from "@/lib/ingest/batch";
+import {
+  GAMES_PLAYED_JUMP_CODE,
+  type GamesPlayedJumpWarning,
+} from "@/lib/ingest/gamesPlayedJump";
 
 const ADMIN_SECRET_KEY = "fpl-lab-admin-secret";
+
+class GamesPlayedJumpError extends Error {
+  warning: GamesPlayedJumpWarning;
+  constructor(warning: GamesPlayedJumpWarning, fallbackMessage: string) {
+    super(warning.message || fallbackMessage);
+    this.name = "GamesPlayedJumpError";
+    this.warning = warning;
+  }
+}
 
 async function readFilesAsBatch(
   fileList: FileList | File[] | null
@@ -115,6 +128,7 @@ export function UploadPortal({ onIngested }: { onIngested: () => void }) {
     throughGameweek: number;
     seasonStats?: unknown;
     expectedGoals?: unknown;
+    confirmGamesPlayedJump?: boolean;
   }) {
     const res = await fetch("/api/ingest", {
       method: "POST",
@@ -122,8 +136,36 @@ export function UploadPortal({ onIngested }: { onIngested: () => void }) {
       body: JSON.stringify(payload),
     });
     const data = await res.json();
+    if (
+      res.status === 409 &&
+      data?.code === GAMES_PLAYED_JUMP_CODE &&
+      data?.warning
+    ) {
+      throw new GamesPlayedJumpError(
+        data.warning as GamesPlayedJumpWarning,
+        data.error || "Games played jump detected"
+      );
+    }
     if (!res.ok) throw new Error(data.error || "Upload failed");
     return data as { team: string; throughGameweek: number; playerCount: number };
+  }
+
+  function confirmGamesPlayedJumps(warnings: GamesPlayedJumpWarning[]): boolean {
+    const lines = warnings.map((w) => `• ${w.message}`);
+    const unique = [...new Set(lines)];
+    return window.confirm(
+      [
+        "Opta advanced more team games than the through-gameweek label.",
+        "Ingest will mis-attribute apps across weeks unless the feed matches the GW step.",
+        "",
+        ...unique.slice(0, 8),
+        unique.length > 8 ? `…and ${unique.length - 8} more` : "",
+        "",
+        "Ingest anyway?",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    );
   }
 
   async function handleSeasonFiles(fileList: FileList | null) {
@@ -219,6 +261,10 @@ export function UploadPortal({ onIngested }: { onIngested: () => void }) {
 
         const okNames: string[] = [];
         const failLines: string[] = [];
+        const jumpPending: {
+          bundle: (typeof bundles)[number];
+          warning: GamesPlayedJumpWarning;
+        }[] = [];
 
         for (let i = 0; i < bundles.length; i++) {
           const b = bundles[i];
@@ -231,9 +277,56 @@ export function UploadPortal({ onIngested }: { onIngested: () => void }) {
             });
             okNames.push(`${data.team} (${data.playerCount})`);
           } catch (err) {
-            failLines.push(
-              `${b.teamName}: ${err instanceof Error ? err.message : "failed"}`
+            if (err instanceof GamesPlayedJumpError) {
+              jumpPending.push({ bundle: b, warning: err.warning });
+            } else {
+              failLines.push(
+                `${b.teamName}: ${err instanceof Error ? err.message : "failed"}`
+              );
+            }
+          }
+        }
+
+        if (jumpPending.length > 0) {
+          setStatus(
+            `Blocked ${jumpPending.length} team(s): Opta games-played jump vs through-GW label.`
+          );
+          const proceed = confirmGamesPlayedJumps(
+            jumpPending.map((j) => j.warning)
+          );
+          if (!proceed) {
+            onIngested();
+            setStatus(
+              [
+                `Ingested ${okNames.length}/${bundles.length} teams through GW${throughGw}.`,
+                okNames.length ? `OK: ${okNames.join("; ")}` : "",
+                `Cancelled ${jumpPending.length} team(s) with games-played jump.`,
+                failLines.length ? `Failed: ${failLines.join("; ")}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n")
             );
+            return;
+          }
+
+          for (let i = 0; i < jumpPending.length; i++) {
+            const { bundle: b } = jumpPending[i];
+            setStatus(
+              `Confirming jump ${i + 1}/${jumpPending.length}: ${b.teamName}…`
+            );
+            try {
+              const data = await ingestOne({
+                throughGameweek: throughGw,
+                seasonStats: b.seasonStats,
+                expectedGoals: b.expectedGoals,
+                confirmGamesPlayedJump: true,
+              });
+              okNames.push(`${data.team} (${data.playerCount})`);
+            } catch (err) {
+              failLines.push(
+                `${b.teamName}: ${err instanceof Error ? err.message : "failed"}`
+              );
+            }
           }
         }
 
@@ -253,16 +346,36 @@ export function UploadPortal({ onIngested }: { onIngested: () => void }) {
       }
 
       // Single-team paste path
-      const data = await ingestOne({
-        throughGameweek: throughGw,
-        seasonStats: seasonText.trim() || undefined,
-        expectedGoals: xgText.trim() || undefined,
-      });
-      setStatus(
-        `Ingested ${data.team} through GW${data.throughGameweek} (${data.playerCount} players).`
-      );
-      onIngested();
-      setTimeout(() => setOpen(false), 800);
+      try {
+        const data = await ingestOne({
+          throughGameweek: throughGw,
+          seasonStats: seasonText.trim() || undefined,
+          expectedGoals: xgText.trim() || undefined,
+        });
+        setStatus(
+          `Ingested ${data.team} through GW${data.throughGameweek} (${data.playerCount} players).`
+        );
+        onIngested();
+        setTimeout(() => setOpen(false), 800);
+      } catch (err) {
+        if (!(err instanceof GamesPlayedJumpError)) throw err;
+        const proceed = confirmGamesPlayedJumps([err.warning]);
+        if (!proceed) {
+          setStatus(`Cancelled: ${err.message}`);
+          return;
+        }
+        const data = await ingestOne({
+          throughGameweek: throughGw,
+          seasonStats: seasonText.trim() || undefined,
+          expectedGoals: xgText.trim() || undefined,
+          confirmGamesPlayedJump: true,
+        });
+        setStatus(
+          `Ingested ${data.team} through GW${data.throughGameweek} (${data.playerCount} players) after jump confirm.`
+        );
+        onIngested();
+        setTimeout(() => setOpen(false), 800);
+      }
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Upload failed");
     } finally {

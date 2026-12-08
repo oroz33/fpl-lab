@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { assertAdmin } from "@/lib/auth/admin";
-import { buildSnapshotFromRaw, ensureSeeded, upsertSnapshot } from "@/lib/store/db";
+import {
+  assessGamesPlayedJump,
+  GAMES_PLAYED_JUMP_CODE,
+} from "@/lib/ingest/gamesPlayedJump";
+import {
+  buildSnapshotFromRaw,
+  ensureSeeded,
+  readStore,
+  upsertSnapshot,
+} from "@/lib/store/db";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +50,23 @@ export async function POST(req: NextRequest) {
       seasonStatsRaw,
       expectedGoalsRaw,
     });
+
+    const confirmGamesPlayedJump = Boolean(body.confirmGamesPlayedJump);
+    if (!confirmGamesPlayedJump) {
+      const store = await readStore({ fresh: true });
+      const warning = assessGamesPlayedJump(snapshot, store.snapshots);
+      if (warning) {
+        return NextResponse.json(
+          {
+            error: warning.message,
+            code: GAMES_PLAYED_JUMP_CODE,
+            warning,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const store = await upsertSnapshot(snapshot);
 
     return NextResponse.json({
